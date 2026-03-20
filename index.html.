@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bondgenoten Quiz Desk System</title>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        :root { --bg: #1a1a1a; --panel: #2d2d2d; --accent: #f39c12; --danger: #e74c3c; --success: #27ae60; --text: #ecf0f1; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: var(--bg); color: var(--text); margin: 0; display: flex; flex-direction: column; align-items: center; min-height: 100vh; }
+        .container { width: 90%; max-width: 800px; margin-top: 50px; text-align: center; }
+        .card { background: var(--panel); padding: 30px; border-radius: 10px; border: 2px solid #444; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        h1 { text-transform: uppercase; letter-spacing: 3px; color: var(--accent); }
+        input, button { padding: 15px; border-radius: 5px; border: none; font-size: 1.1rem; margin: 10px 0; width: 100%; box-sizing: border-box; }
+        input { background: #333; color: white; border: 1px solid #555; }
+        button { cursor: pointer; font-weight: bold; transition: 0.3s; text-transform: uppercase; }
+        .btn-main { background: var(--accent); color: black; }
+        .btn-lock { background: var(--danger); color: white; }
+        .btn-unlock { background: var(--success); color: white; }
+        .status-dot { height: 15px; width: 15px; border-radius: 50%; display: inline-block; margin-right: 10px; }
+        .desk-card { background: #333; margin: 10px 0; padding: 15px; border-left: 5px solid var(--accent); text-align: left; display: flex; justify-content: space-between; align-items: center; }
+        .desk-answer { font-size: 1.5rem; font-weight: bold; color: var(--accent); }
+        #desk-view, #regie-view { display: none; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Loods Quiz Systeem</h1>
+    
+    <div id="setup-view" class="card">
+        <p>Voer de Room ID in om te verbinden of start als Regie.</p>
+        <input type="text" id="room-input" placeholder="Room ID (bijv. LOODS1)">
+        <button class="btn-main" onclick="startApp('desk')">Verbind als Desk</button>
+        <hr style="border: 0.5px solid #444; margin: 20px 0;">
+        <button style="background: #555; color: white;" onclick="startApp('regie')">Start als Regie-tafel</button>
+    </div>
+
+    <div id="regie-view">
+        <div class="card">
+            <h2>Regie Dashboard: <span id="display-id" style="color:var(--accent)">-</span></h2>
+            <div style="display: flex; gap: 10px;">
+                <button class="btn-lock" onclick="sendControl('lock')">LOCK ALL</button>
+                <button class="btn-unlock" onclick="sendControl('unlock')">UNLOCK ALL</button>
+            </div>
+            <button onclick="sendControl('clear')" style="background: #444; color: white;">RESET ANTWOORDEN</button>
+            <div id="desk-list" style="margin-top: 20px;">
+                </div>
+        </div>
+    </div>
+
+    <div id="desk-view" class="card">
+        <h2 id="desk-status"><span class="status-dot" style="background:var(--success)"></span> Desk is VRIJ</h2>
+        <input type="text" id="answer-input" placeholder="Type je antwoord..." oninput="sendAnswer()" style="height: 100px; font-size: 2rem; text-align: center;">
+        <p id="lock-msg" style="color: var(--danger); display: none; font-weight: bold;">ANTWOORD VERGRENDELD</p>
+    </div>
+</div>
+
+<script>
+    let peer;
+    let conn;
+    let connections = {};
+    let myRole = '';
+    let isLocked = false;
+
+    function startApp(role) {
+        myRole = role;
+        const roomId = document.getElementById('room-input').value.toUpperCase();
+        
+        if (role === 'regie') {
+            const finalId = roomId || 'ROOM-' + Math.floor(Math.random()*999);
+            peer = new Peer(finalId);
+            peer.on('open', (id) => {
+                document.getElementById('setup-view').style.display = 'none';
+                document.getElementById('regie-view').style.display = 'block';
+                document.getElementById('display-id').innerText = id;
+            });
+            peer.on('connection', (c) => {
+                connections[c.peer] = c;
+                setupRegieListeners(c);
+            });
+        } else {
+            if (!roomId) return alert('Vul een Room ID in!');
+            peer = new Peer();
+            peer.on('open', () => {
+                conn = peer.connect(roomId);
+                setupDeskListeners(conn);
+                document.getElementById('setup-view').style.display = 'none';
+                document.getElementById('desk-view').style.display = 'block';
+            });
+        }
+    }
+
+    // REGIE LOGICA
+    function setupRegieListeners(c) {
+        c.on('data', (data) => {
+            if (data.type === 'answer') {
+                let el = document.getElementById('desk-' + c.peer);
+                if (!el) {
+                    el = document.createElement('div');
+                    el.id = 'desk-' + c.peer;
+                    el.className = 'desk-card';
+                    document.getElementById('desk-list').appendChild(el);
+                }
+                el.innerHTML = `<span>${c.peer}</span> <span class="desk-answer">${data.val}</span>`;
+            }
+        });
+    }
+
+    function sendControl(action) {
+        Object.values(connections).forEach(c => {
+            c.send({ type: 'control', action: action });
+        });
+        if (action === 'clear') {
+            document.querySelectorAll('.desk-answer').forEach(a => a.innerText = '');
+        }
+    }
+
+    // DESK LOGICA
+    function setupDeskListeners(c) {
+        c.on('data', (data) => {
+            if (data.type === 'control') {
+                const input = document.getElementById('answer-input');
+                const msg = document.getElementById('lock-msg');
+                const status = document.getElementById('desk-status');
+                
+                if (data.action === 'lock') {
+                    input.disabled = true;
+                    msg.style.display = 'block';
+                    status.innerHTML = '<span class="status-dot" style="background:var(--danger)"></span> Desk is BEZET';
+                } else if (data.action === 'unlock') {
+                    input.disabled = false;
+                    msg.style.display = 'none';
+                    status.innerHTML = '<span class="status-dot" style="background:var(--success)"></span> Desk is VRIJ';
+                } else if (data.action === 'clear') {
+                    input.value = '';
+                    sendAnswer();
+                }
+            }
+        });
+    }
+
+    function sendAnswer() {
+        if (conn) {
+            conn.send({ type: 'answer', val: document.getElementById('answer-input').value });
+        }
+    }
+</script>
+</body>
+</html>
